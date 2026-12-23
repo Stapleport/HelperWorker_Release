@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Stapleport HelperWorker（独立发布版）：ImputePay 机器支付的第三方 helper——kit 源码已 vendor，无 monorepo 依赖。",
   "scripts": {
-    "dev": "wrangler dev --test-scheduled",
+    "dev": "wrangler dev --test-scheduled --port ${PORT:-8790} --inspector-port ${INSPECTOR_PORT:-9234}",
     "deploy": "wrangler deploy",
     "test": "node --test test/*.test.mjs"
   },
@@ -14,9 +14,9 @@
   },
   "devDependencies": {
     "typescript": "^5.5.0",
-    "wrangler": "^4.0.0"
+    "wrangler": "^4.160.1"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.0.0"
   }
 }

@@ -40,67 +40,75 @@ machine (payer)                      this Worker                       chain
   │ ◀─ 200 executed / 202 queued ─────┤ execute / executeBatch ────────▶│
 ```
 
-Every check mirrors an on-chain revert. **Submitting is a profitable market action, not an obligation** — if it doesn't pay, don't.
+The Worker estimates costs before submitting. A failed transaction can still consume gas.
 
 ### Economics
 
 - The payer signs `payeeAmount + maxHelperReward` — the helper's reward is **paid on-chain in the same transaction**, swapped to native and sent to the helper's gas wallet.
-- ImputePay charges **no platform fee**: the helper nets the full swapped reward minus its own gas. `withgas` guarantees the helper never loses (the tx reverts otherwise).
+- The precheck accounts for the configured fee and estimated gas cost. Actual execution costs may differ.
 - `executeBatch` packs same-token intents into one swap to amortize gas — micro-payments become viable.
 
 ### Quick Start
 
-**Option A — one click**: press the Deploy button at the top, then set the secret `HELPER_PRIVATE_KEY` in your Worker settings.
+Choose your own Worker name. Configure `CHAIN_IDS`, `RPC_URL_<id>` and `IMPUTEPAY_<id>` for your deployment. The bundled registry uses loopback RPCs for local testing. A hosted Worker needs an RPC it can reach. Store RPC URLs containing credentials as secrets.
 
-**Option B — CLI**:
+Use the Deploy button above or run the CLI commands below. Both paths require `HELPER_PRIVATE_KEY` and `HELPER_TOKEN` as Worker secrets. Use a dedicated gas wallet and a random token. Set `DRY_RUN` to `"true"` for a simulation before enabling broadcasts.
 
 ```bash
 npm install
-npx wrangler secret put HELPER_PRIVATE_KEY   # a fresh gas-only wallet
 npx wrangler deploy
+npx wrangler secret put HELPER_PRIVATE_KEY
+npx wrangler secret put HELPER_TOKEN
 ```
 
-Then point machines at `https://<your-worker>.workers.dev/intents`.
+Check `GET /healthz` for the expected helper address, chain IDs and `dryRun` flag. Send intents to `POST /intents` or `POST /intents/batch` with `Authorization: Bearer <token>`.
 
 ### Configuration
 
 | var | default | notes |
 | --- | --- | --- |
-| `CHAIN_IDS` | `78753,31337` | chains this helper serves |
+| `CHAIN_IDS` | `registry.json` | Defaults to all bundled chains. Override with comma-separated IDs. |
 | `RPC_URL_<id>` | registry | per-chain RPC override (use your own node) |
 | `IMPUTEPAY_<id>` | registry | per-chain ImputePay address override (self-deployed instances) |
 | `GAS_BUFFER_X10` | `12` | profit precheck buffer ×10 (1.2 = ×12) |
 | `MIN_OUT_BPS` | `9500` | swap slippage floor, basis points (anti-sandwich) |
 | `MAX_BATCH` | `10` | max intents per executeBatch |
-| `DRY_RUN` | — | set to simulate only; responses return `status:"dry-run"` |
-| `HELPER_TOKEN` | — | optional Bearer token to keep scanners off your endpoint |
+| `DRY_RUN` | `false` | `"true"` simulates without broadcasting. |
+| `MAX_BODY_BYTES` | `1048576` | max request body size, over → 413 (1MB) |
+| `RATE_LIMIT_PER_MIN` | `60` | max POSTs per source IP per minute, over → 429 |
 | `QUEUE_MAX_ATTEMPTS` | `5` | retry attempts for the KV queue |
 | `HELPER_PRIVATE_KEY` | secret | **gas-only wallet** — never holds user funds |
 
-Optional KV queue (`INTENT_QUEUE`): unprofitable intents get queued and re-quoted by cron instead of rejected. Off = reject immediately (422).
+Without `HELPER_TOKEN` both intent endpoints return `503 helper_token_required`. Missing or incorrect bearer tokens return `401` once the secret is configured.
+
+To retry low-margin intents, bind a KV namespace as `INTENT_QUEUE`. The standalone Worker retries queued intents every minute. Without KV it returns 422 for these intents.
 
 ### Third-party chains
 
-Official chains ship with the bundled `registry.json` (addresses + RPC). For your own chain, deploy ImputePay with the [hardhat scripts](https://github.com/Stapleport/Stapleport) (or reuse an existing instance), then override per-chain env:
+For a chain outside the registry, add the ID to `CHAIN_IDS` and supply both overrides. For example, put these entries under `vars` in `wrangler.jsonc` and replace the placeholders before deploying.
 
-```bash
-npx wrangler versions upload --var RPC_URL_31338:http://your-rpc --var IMPUTEPAY_31338:0xYourInstance --var CHAIN_IDS:78753,31338
+```json
+{
+  "CHAIN_IDS": "31341",
+  "RPC_URL_31341": "https://rpc.example.com",
+  "IMPUTEPAY_31341": "<ImputePay proxy address>"
+}
 ```
 
-Payment history for any chain — official or self-hosted — is queryable straight from the chain via the [Pay dapp](https://stapleport-web-pay.pages.dev) (add the chain under Chain management).
+Payment history for any chain — official or self-hosted — is queryable straight from the chain via the [Pay dapp](https://pay.stapleport.com) (add the chain under Chain management).
 
 ### Security notes
 
 - The helper wallet is **gas-only**. It cannot touch user funds: the contract moves tokens from payer to payee directly; the helper only receives its signed reward.
 - Keep `HELPER_PRIVATE_KEY` in Worker secrets, never in `vars/` or git.
-- `HELPER_TOKEN` (optional) protects your endpoint from third-party traffic; it is not an auth wall for the protocol — anyone may submit the same signature themselves.
+- `HELPER_TOKEN` (required) keeps third-party traffic off your endpoint; it is not an auth wall for the protocol — anyone may submit the same signature themselves. Layered with a request-body cap and per-IP rate limit.
 
 ### Local development
 
 ```bash
 npm install
-npm test                                  # 12 cases: verify / shape / profit math / batching
-cp .dev.vars.example .dev.vars            # hardhat test key — 31337 ONLY
+npm test
+cp .dev.vars.example .dev.vars            # fill in a test key and token
 npx wrangler dev --test-scheduled
 ```
 
@@ -150,67 +158,75 @@ MIT
   │ ◀─ 200 executed / 202 queued ─────┤ execute / executeBatch 广播 ────▶│
 ```
 
-每道预检都对应一种链上 revert。**提交是有利可图的市场行为，不是义务**——不划算就不出手。
+预检会估算提交成本。交易即使回退也可能消耗 gas。
 
 ### 经济账
 
 - 付方签的是 `payeeAmount + maxHelperReward`——helper 奖励**当笔链上直付**，换币成 native 打进 helper 的 gas 钱包。
-- ImputePay **无平台抽成**：helper 净得换币后全额减去自付 gas；`withgas` 保证 helper 永远不亏（亏则整笔 revert）。
+- 盈利预检会计入配置的费率与预估 gas 成本，实际执行成本可能不同。
 - `executeBatch` 把同代币意图打包进一次换币摊薄 gas——微支付因此可行。
 
 ### 快速开始
 
-**方式 A——一键**：点顶部 Deploy 按钮，然后在 Worker 设置里配好 secret `HELPER_PRIVATE_KEY`。
+部署时请使用自己的 Worker 名称，并按目标链设置 `CHAIN_IDS`、`RPC_URL_<id>` 和 `IMPUTEPAY_<id>`。随包登记的 RPC 是本地回环地址，云端部署必须换成 Worker 能访问的节点。含凭据的 RPC 地址请存入 Secret。
 
-**方式 B——命令行**：
+可以点击顶部 Deploy 按钮，也可以执行下面的命令。两种方式都需要在 Worker Secrets 中设置专用 gas 钱包的 `HELPER_PRIVATE_KEY` 和随机令牌 `HELPER_TOKEN`。首次验证建议将 `DRY_RUN` 设为 `"true"`，确认后再开启广播。
 
 ```bash
 npm install
-npx wrangler secret put HELPER_PRIVATE_KEY   # 一把全新的、只放 gas 的钱包
 npx wrangler deploy
+npx wrangler secret put HELPER_PRIVATE_KEY
+npx wrangler secret put HELPER_TOKEN
 ```
 
-然后把机器的提交地址指向 `https://<你的-worker>.workers.dev/intents`。
+用 `GET /healthz` 核对 helper 地址、链 ID 和 `dryRun`。提交至 `POST /intents` 或 `POST /intents/batch` 时带上 `Authorization: Bearer <token>`。
 
 ### 配置
 
 | var | 默认 | 说明 |
 | --- | --- | --- |
-| `CHAIN_IDS` | `78753,31337` | 本 helper 服务的链 |
+| `CHAIN_IDS` | `registry.json` | 默认使用登记的全部链，覆盖时用逗号分隔多个链 ID |
 | `RPC_URL_<id>` | registry | 逐链 RPC 覆盖（建议用自己的节点） |
 | `IMPUTEPAY_<id>` | registry | 逐链 ImputePay 地址覆盖（自部署实例） |
 | `GAS_BUFFER_X10` | `12` | 盈利预检缓冲 ×10（1.2 = ×12） |
 | `MIN_OUT_BPS` | `9500` | 换币滑点下限（基点，防三明治） |
 | `MAX_BATCH` | `10` | executeBatch 单批上限 |
-| `DRY_RUN` | — | 设定后只模拟不广播，应答 `status:"dry-run"` |
-| `HELPER_TOKEN` | — | 可选 Bearer 令牌，防端口被扫描 |
+| `DRY_RUN` | `false` | `"true"` 时仅模拟，不广播 |
+| `MAX_BODY_BYTES` | `1048576` | 单请求体字节上限，超过回 413（1MB） |
+| `RATE_LIMIT_PER_MIN` | `60` | 单源 IP 每分钟 POST 上限，超过回 429 |
 | `QUEUE_MAX_ATTEMPTS` | `5` | KV 队列重试次数 |
 | `HELPER_PRIVATE_KEY` | secret | **只放 gas 的钱包**——永不持有用户资金 |
 
-可选 KV 队列（`INTENT_QUEUE`）：低利单入队、cron 周期重估，不绑则直接 422 拒单。
+未设置 `HELPER_TOKEN` 时两个收单接口返回 `503 helper_token_required`。设置后，缺少令牌或令牌错误会返回 `401`。
+
+需要重试低利单时，将 KV 绑定为 `INTENT_QUEUE`，独立版每分钟重试一次。未绑定时，低利单直接返回 422。
 
 ### 第三方链
 
-官方链内置 `registry.json`（地址 + RPC，随包发布，不依赖任何服务在线）。自有链用 [hardhat 脚本](https://github.com/Stapleport/Stapleport)部署 ImputePay（或复用已有实例），再逐链覆盖 env：
+接入登记表以外的链，需要在 `CHAIN_IDS` 中添加链 ID，并提供 RPC 和合约地址。以下示例放入 `wrangler.jsonc` 的 `vars`，部署前请替换示例值。
 
-```bash
-npx wrangler versions upload --var RPC_URL_31338:http://你的-rpc --var IMPUTEPAY_31338:0x你的实例 --var CHAIN_IDS:78753,31338
+```json
+{
+  "CHAIN_IDS": "31341",
+  "RPC_URL_31341": "https://rpc.example.com",
+  "IMPUTEPAY_31341": "<ImputePay 代理地址>"
+}
 ```
 
-任何链的支付流水——官方或自托管——都可以在[付端 dapp](https://stapleport-web-pay.pages.dev) 直接查链（链管理里加一条自建链即可），无需经过任何服务。
+任何链的支付流水——官方或自托管——都可以在[付端 dapp](https://pay.stapleport.com) 直接查链（链管理里加一条自建链即可），无需经过任何服务。
 
 ### 安全须知
 
 - helper 钱包**只放 gas**。合约把代币从付方直付收款方，helper 只收签名里写死的奖励——它没有能力触碰用户资金。
 - `HELPER_PRIVATE_KEY` 只进 Worker secrets，绝不进 `vars/` 或 git。
-- `HELPER_TOKEN`（可选）用于挡第三方扫描；它不是协议的鉴权墙——任何人本来就可以自己提交同一份签名。
+- `HELPER_TOKEN`（必配）用于挡第三方扫描；它不是协议的鉴权墙——任何人本来就可以自己提交同一份签名。另叠请求体上限与按 IP 限速。
 
 ### 本地开发
 
 ```bash
 npm install
-npm test                                  # 12 例：验签 / 形状 / 盈利数学 / 批量
-cp .dev.vars.example .dev.vars            # hardhat 测试钥——仅限 31337
+npm test
+cp .dev.vars.example .dev.vars            # 填写临时测试钱包私钥与随机令牌
 npx wrangler dev --test-scheduled
 ```
 

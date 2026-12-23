@@ -1,12 +1,10 @@
-// 运行配置：registry.json（部署事实，构建期随包烘焙）为默认，env 变量逐链覆盖。
-// 链启用口径 = CHAIN_IDS 白名单（缺省 = registry 全部链）。
 import registry from '../registry.json' with { type: 'json' };
 
 export function chainConfig(env, chainId) {
   const idStr = String(chainId);
   const reg = registry.chains[idStr];
   const rpc = env[`RPC_URL_${idStr}`] || reg?.meta?.rpc;
-  const imputepay = env[`IMPUTEPAY_${idStr}`] || reg?.ImputePay;
+  const imputepay = env[`IMPUTEPAY_${idStr}`] || reg?.IImputePay;
   if (!rpc || !imputepay) return null;
   return {
     idStr,

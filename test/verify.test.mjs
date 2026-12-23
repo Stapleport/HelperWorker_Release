@@ -1,4 +1,3 @@
-// 验签与形状校验：真实签名 → 恢复付方；篡改与非法形状逐一现形。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -56,7 +55,7 @@ test('intentHash 与字段顺序无关（具名消息构造）', async () => {
 
 test('形状校验：reward 禁 0 / chainId 错配 / 坏地址 / 非整数', () => {
   assert.match(normalizeIntent({ ...rawIntent(), maxHelperReward: '0' }).error, /maxHelperReward/);
-  assert.match(normalizeIntent(rawIntent(), { chainId: 78753n }).error, /chainId 错配/);
+  assert.match(normalizeIntent(rawIntent(), { chainId: 31338n }).error, /chainId 错配/);
   assert.match(normalizeIntent({ ...rawIntent(), payee: '0xdead' }).error, /地址非法/);
   assert.match(normalizeIntent({ ...rawIntent(), payeeAmount: '1.5' }).error, /非负整数/);
   assert.match(normalizeIntent(null).error, /对象/);
